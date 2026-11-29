@@ -1,0 +1,4 @@
+# gaussian_refine_fwi, executed 2026-11-29T22:35Z, NVIDIA RTX 6000 Ada Generation
+# sweep-solver 0.3.6 torch 2.9.1+cu128
+[NbConvertApp] Converting notebook gaussian_refine_fwi.ipynb to notebook
+[NbConvertApp] Writing 9894654 bytes to gaussian_refine_fwi.ipynb

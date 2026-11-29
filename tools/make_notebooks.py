@@ -42,6 +42,24 @@ split along the major axis if the largest scale is above 3 cells, cloned (with j
 both copies) otherwise. Gaussians with $|a| < 8$ m/s are pruned, Gaussians centred in the fixed top rows are
 not densified. New Gaussians get fresh Adam moments. Density control runs during the first 75 % of the
 iterations. It starts from a smaller $N$ than the fixed-N run and ends at a comparable or larger one."""),
+    "gaussian_refine_fwi.ipynb": ("gsref", "FWI with anisotropic Gaussian primitives (Gauss-FWI dictionary and refinement)", """
+Same representation as [`gaussian_fwi.ipynb`](gaussian_fwi.ipynb), with the initial dictionary and the
+refinement rule of **Gauss-FWI** (Yang et al., [arXiv 2611.34441](https://arxiv.org/abs/2611.34441)), run
+under this repository's protocol so that only the density control differs:
+
+* **dyadic initialization**: level $l = 0..4$ holds $2^l$ rows x $\\mathrm{round}(2^l \\cdot \\text{aspect})$
+  columns of isotropic Gaussians over the invertible region (the paper's $2^l \\times 2^{l+1}$ is aspect 2,
+  682 Gaussians); 706 / 1900 / 1494 Gaussians on the lens model / Marmousi / Overthrust;
+* **refinement** every 4 % of the iterations (the paper's every 200 of 5000 updates): Gaussians are scored by
+  $S_k = \\sum_x g_k(x) E(x)$, with $E$ the squared velocity gradient accumulated since the previous event; of
+  the top 25 % by score, those not refined before and whose halved scales stay $\\geq 1.5$ cells are refined;
+  a refined parent is **kept** and gets **four zero-amplitude children** with half its scales, centred at
+  $\\mu \\pm s_j/2$ along its principal axes, so the velocity model is unchanged by a refinement; at most 4096
+  Gaussians; scales limited to [1.5, 150] cells as in the paper.
+
+Not taken over: the paper's optimizer (AdamW with its per-group rates; here Adam with the same column scaling
+and learning-rate sweep as every Gaussian run) and its vertical-scale cap $\\sigma_z \\leq 160$ m, which is
+tied to its 20 m grid."""),
     "siren_fwi.ipynb": ("siren", "Implicit FWI with a SIREN (coordinate network)", """
 The velocity perturbation is a **SIREN** evaluated on the grid coordinates (implicit FWI). Two
 networks are used, as in the comparison: our small 3 x 128 SIREN ($\\omega_0 = 30$, output x 1000 m/s,
@@ -81,6 +99,7 @@ with `SMOKE = False` (the full 600-iteration runs); `SMOKE = True` is a quick 30
 
 CONFIG = '''import os
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")   # Marmousi needs 30-40 GB; avoids fragmentation OOM on a 48 GB GPU
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", os.environ["PYTORCH_ALLOC_CONF"])   # older name, still read by torch 2.9
 
 METHOD = {method!r}{method_of}
 # (model, starting model, f_cut in Hz; 0 = each band re-models the observed data with its own Ricker)
@@ -271,9 +290,16 @@ def compare_notebook():
 
 
 if __name__ == "__main__":
+    import sys
+    # python tools/make_notebooks.py                     -> all notebooks (overwrites executed outputs)
+    # python tools/make_notebooks.py gaussian_refine_fwi -> only the named ones
+    only = set(a.removesuffix(".ipynb") for a in sys.argv[1:])
     os.makedirs(NB, exist_ok=True)
     for fname, (method, title, desc) in NOTEBOOKS.items():
+        if only and fname.removesuffix(".ipynb") not in only:
+            continue
         method_notebook(fname, method, title, desc)
         print("wrote", fname)
-    compare_notebook()
-    print("wrote compare.ipynb")
+    if not only or "compare" in only:
+        compare_notebook()
+        print("wrote compare.ipynb")

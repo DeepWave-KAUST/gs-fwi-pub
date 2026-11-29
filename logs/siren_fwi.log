@@ -1,4 +1,4 @@
-# siren_fwi, executed 2026-11-29T19:43Z, NVIDIA RTX 6000 Ada Generation
+# siren_fwi, executed 2026-11-29T22:37Z, NVIDIA RTX 6000 Ada Generation
 # sweep-solver 0.3.6 torch 2.9.1+cu128
 [NbConvertApp] Converting notebook siren_fwi.ipynb to notebook
-[NbConvertApp] Writing 3469092 bytes to siren_fwi.ipynb
+[NbConvertApp] Writing 3466543 bytes to siren_fwi.ipynb

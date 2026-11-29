@@ -17,6 +17,7 @@ One notebook per method, each running the same nine scenarios, plus one comparis
 | [`notebooks/conventional_fwi.ipynb`](notebooks/conventional_fwi.ipynb) | conventional FWI, grid velocity | 28,800 / 95,200 / 37,200 |
 | [`notebooks/gaussian_fwi.ipynb`](notebooks/gaussian_fwi.ipynb) | **Gaussian primitives, fixed N** | 9,576 / 14,364 / 11,970 |
 | [`notebooks/gaussian_adaptive_fwi.ipynb`](notebooks/gaussian_adaptive_fwi.ipynb) | Gaussian primitives with densification and pruning | up to 7,200 / 21,600 / 9,000 |
+| [`notebooks/gaussian_refine_fwi.ipynb`](notebooks/gaussian_refine_fwi.ipynb) | Gaussian primitives with the dyadic dictionary and field-preserving refinement of Gauss-FWI (arXiv 2611.34441) | up to 24,576 |
 | [`notebooks/siren_fwi.ipynb`](notebooks/siren_fwi.ipynb) | implicit FWI, SIREN 3 x 128 (ifwi-pub 6 x 128 SIREN on the low-cut data) | 33,537 (98,688) |
 | [`notebooks/hash_encoding_fwi.ipynb`](notebooks/hash_encoding_fwi.ipynb) | implicit FWI, multiresolution hash encoding (ifwi-pub) | 123,832 |
 | [`notebooks/compare.ipynb`](notebooks/compare.ipynb) | convergence matrix (data misfit and model RMSE per scenario), final models, summary table | |
@@ -62,6 +63,12 @@ and `dv` is one of
   iterations the Gaussians with the largest mean position gradient are split (along the major axis) or cloned,
   small-amplitude ones are pruned, with fresh Adam moments for the new ones; active during the first 75 % of the
   iterations.
+* **Gauss-FWI refinement** (`gsref`): the initial dictionary and refinement rule of Gauss-FWI
+  ([arXiv 2611.34441](https://arxiv.org/abs/2611.34441)) on the same representation and protocol: isotropic
+  Gaussians on 5 dyadic levels; every 4 % of the iterations, of the top 25 % of Gaussians scored by the squared
+  velocity gradient accumulated under their footprint, those not refined before are refined: the parent is kept
+  and gets four zero-amplitude children with half its scales along its principal axes, so the model does not
+  change; at most 4096 Gaussians, scales in [1.5, 150] cells.
 * **SIREN** (`siren`): a 3 x 128 SIREN (ω₀ = 30) on the grid coordinates, output x 1000 m/s.
 * **Hash encoding** (`hash`): ifwi-pub's 4-level Instant-NGP hash grid + 1-hidden-layer SIREN
   (paper Table 2 settings), output x 3700 m/s.
@@ -102,7 +109,7 @@ for f ≤ f_cut, low-pass per band, and apply the same filters to the modelling 
 src/gsfwi.py            models, acquisition, data (incl. low-cut), the six parameterizations, FWI loop,
                         caching, metrics and plots
 src/ifwi_sweep.py       ifwi-pub's hash encoding + SIREN (vendored, unchanged)
-notebooks/              five method notebooks + compare.ipynb
+notebooks/              six method notebooks + compare.ipynb
 examples/quickstart.py  Gaussians vs. conventional FWI on the lens model (~5 min)
 scripts/run_fwi.py      one method on one scenario from the command line
 docs/                   the figures shown in this README (copied from figures/)
@@ -142,7 +149,7 @@ or headless, which is how the shipped outputs and `logs/` were produced:
 
 ```bash
 cd notebooks
-for nb in conventional_fwi gaussian_fwi gaussian_adaptive_fwi siren_fwi hash_encoding_fwi compare; do
+for nb in conventional_fwi gaussian_fwi gaussian_adaptive_fwi gaussian_refine_fwi siren_fwi hash_encoding_fwi compare; do
   jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 $nb.ipynb
 done
 ```
@@ -155,32 +162,41 @@ not the solver version: delete `results/*.npz` after upgrading sweep. `SMOKE = T
 30-iteration check (it overwrites the cache of the full run). `compare.ipynb` reads whatever caches exist and
 draws the convergence matrix, the final models and `figures/summary_table.md`.
 
+**Reproducibility.** On the lens model every method reproduces bit for bit. On Marmousi and Overthrust the grid
+FWI does too, but the Gaussian runs do not: tiled rendering accumulates with atomic `index_add` on the GPU, so the
+summation order changes from run to run. Two runs agree for the first iterations and then drift apart at the level
+of floating-point rounding; the final RMSE differs by 1–2 m/s (Overthrust, fixed N: 232.2 vs 233.7). Differences of
+that size between methods are not significant.
+
 The notebook outputs in this repository: the lens scenario was recomputed from scratch when the notebooks were
 executed (bit-identical to the original runs for every method except the adaptive Gaussians, which match the
 original run up to iteration 50 and then drift slightly, 204 vs 206 m/s at the end); the Marmousi and Overthrust caches were imported from the
 original experiment runs (`tools/import_results.py`), made with the development version of the same code, except
-the two adaptive-Gaussian Overthrust constant-start runs, which were computed by the notebook.
+the two adaptive-Gaussian Overthrust constant-start runs and all Gauss-FWI-refinement runs, which were computed
+with this code (the learning-rate sweep of the refinement, 0.0625–2, ran through `scripts/run_fwi.py`).
 
 ## Expected results
 
 Final model RMSE in m/s over the evaluation region (whole grid for the lens model, the invertible region
 for Marmousi and Overthrust), with the shallow-middle RMSE (z < 0.6 x depth) in brackets. Bold = best.
 
-| Scenario | Initial | Conventional FWI | Gaussian, fixed N | Gaussian, adaptive | SIREN | Hash encoding |
-|---|---|---|---|---|---|---|
-| Lens, smooth | 340 (169) | **163** (100) | 167 (**56**) | 204 (89) | 278 (91) | 195 (85) |
-| Marmousi, smooth | 394 (247) | **196** (85) | 214 (98) | 258 (114) | 273 (135) | 199 (**84**) |
-| Overthrust, smooth | 344 (359) | **174** (**178**) | 232 (211) | 289 (261) | 190 (184) | 199 (188) |
-| Marmousi, linear | 481 (339) | 442 (199) | **310** (**101**) | 328 (111) | 374 (155) | 406 (148) |
-| Overthrust, linear | 451 (481) | 262 (262) | **244** (**221**) | 306 (282) | 332 (329) | 262 (234) |
-| Marmousi, constant | 919 (833) | 610 (214) | **414** (**142**) | 415 (155) | 665 (205) | 576 (280) |
-| Overthrust, constant | 1051 (938) | 1054 (911) | 290 (208) | 306 (247) ³ | 492 (390) | **211** (**143**) |
-| Overthrust, constant, low-cut 2 Hz | 1051 (938) | 1015 (901) | 570 (**290**) | **547** (314) ³ | 932 (450) ¹ | 817 (690) |
-| Marmousi, constant, low-cut 2 Hz | 919 (833) | 776 (531) | 852 (**346**) | 875 (536) | 1013 (395) ¹ ² | **725** (446) |
+| Scenario | Initial | Conventional FWI | Gaussian, fixed N | Gaussian, adaptive | Gaussian, Gauss-FWI refinement | SIREN | Hash encoding |
+|---|---|---|---|---|---|---|---|
+| Lens, smooth | 340 (169) | 163 (100) | 167 (**56**) | 204 (89) | **160** (57) | 278 (91) | 195 (85) |
+| Marmousi, smooth | 394 (247) | **196** (85) | 214 (98) | 258 (114) | 240 (112) | 273 (135) | 199 (**84**) |
+| Overthrust, smooth | 344 (359) | **174** (**178**) | 232 (211) | 289 (261) | 221 (216) | 190 (184) | 199 (188) |
+| Marmousi, linear | 481 (339) | 442 (199) | **310** (**101**) | 328 (111) | 371 (123) | 374 (155) | 406 (148) |
+| Overthrust, linear | 451 (481) | 262 (262) | **244** (**221**) | 306 (282) | 260 (253) | 332 (329) | 262 (234) |
+| Marmousi, constant | 919 (833) | 610 (214) | 414 (**142**) | 415 (155) | **388** (143) | 665 (205) | 576 (280) |
+| Overthrust, constant | 1051 (938) | 1054 (911) | 290 (208) | 306 (247) ³ | 280 (220) | 492 (390) | **211** (**143**) |
+| Overthrust, constant, low-cut 2 Hz | 1051 (938) | 1015 (901) | 570 (**290**) | 547 (314) ³ | **494** (364) | 932 (450) ¹ | 817 (690) |
+| Marmousi, constant, low-cut 2 Hz | 919 (833) | 776 (531) | 852 (346) | 875 (536) | **691** (**333**) | 1013 (395) ¹ ² | 725 (446) |
 
 ¹ ifwi-pub's 6 x 128 SIREN. ² lr = 1, the setting of the multi-seed study; the global-RMSE pick (lr 0.3,
 849) barely moves the model (data misfit > 1). ³ Computed by the notebook with the smooth-start
-hyper-parameters; these two runs were not part of the learning-rate sweep.
+hyper-parameters; these two runs were not part of the learning-rate sweep. The Gauss-FWI-refinement column uses the
+learning rate of a sweep over 0.0625–2 (`gsfwi.GSREF_LR`); the optimum is inside the range in 8 of the 9 scenarios,
+and on Marmousi with low-cut data it is the smallest value tested, 0.125.
 
 Per-method learning rates and Gaussian counts are in `gsfwi.HP`. The lens-model timing on the RTX 6000 Ada:
 sweep forward + adjoint of 16 shots 213 ms per iteration; rendering + backward 0.2 ms (grid), 5 / 21 / 42 ms
@@ -203,26 +219,36 @@ cycle-skip in the shallow left part; the Gaussians keep the most complete struct
 
 ### What the comparison shows
 
-1. **From a smooth start, conventional FWI is still the most accurate**, and hash encoding is the strongest INR
-   (Marmousi: tie with the grid, best shallow RMSE). The Gaussians tie with the grid on the lens model with 1/3 of
-   the parameters, and lose on Marmousi and Overthrust, mainly in the poorly illuminated deep high-velocity
-   regions, where they degenerate into isolated blobs and vertical streaks.
+1. **From a smooth start, conventional FWI is still the most accurate on Marmousi and Overthrust**, and hash
+   encoding is the strongest INR (Marmousi: tie with the grid, best shallow RMSE). On the lens model the Gaussians
+   with Gauss-FWI refinement are the most accurate of all (160 vs 163 for the grid), and fixed-N Gaussians tie with
+   the grid with 1/3 of its parameters. On Marmousi and Overthrust every Gaussian variant loses to the grid, mainly
+   in the poorly illuminated deep high-velocity regions, where the Gaussians degenerate into isolated blobs and
+   vertical streaks.
 2. **The worse the starting model, the better the Gaussians do relative to the grid and to SIREN.** From the
-   linear-gradient start they are best on both models (the grid and the hash encoding cycle-skip in the shallow
-   left part of Marmousi); from the constant start with 1 Hz Ricker bands, grid FWI fails on Overthrust at every
-   learning rate (Gaussians 290, hash encoding 211), and the Gaussians are best on Marmousi (414 vs 610).
+   linear-gradient start the fixed-N Gaussians are best on both models (the grid and the hash encoding cycle-skip
+   in the shallow left part of Marmousi); from the constant start with 1 Hz Ricker bands, grid FWI fails on
+   Overthrust at every learning rate (Gaussians 280–306, hash encoding 211), and the Gaussians are best on
+   Marmousi (388 with Gauss-FWI refinement, 414 fixed N, vs 610 for the grid).
    Without the 1 Hz band every method fails.
 3. **With genuinely low-cut data the advantage shrinks.** At f_cut = 2 Hz only the Gaussians recover the upper
-   2.5 km of Overthrust (fixed N 570, adaptive 547, vs 1015 for the grid, 817 hash, 932 SIREN); on Marmousi no
-   method succeeds. At
+   2.5 km of Overthrust (Gauss-FWI refinement 494, adaptive 547, fixed N 570, vs 1015 for the grid, 817 hash, 932
+   SIREN); on Marmousi the Gauss-FWI refinement has both the lowest RMSE and the lowest shallow RMSE (691 / 333),
+   without the saturated high-velocity blobs of the fixed-N run, but below about 1.8 km it is smooth and wrong, so
+   no method recovers the deeper Marmousi structure. At
    3–4 Hz every method cycle-skips (runs not included here).
-4. **Stability.** The Gaussians change little between neighbouring learning rates and, in a 3-seed check on
+4. **Stability.** The fixed-N Gaussians change little between neighbouring learning rates and, in a 3-seed check on
    the low-cut data (not included here), between seeds (±10–30 m/s), whereas the hash encoding can go from best
    to failed one learning-rate step away (Overthrust constant start: lr 0.3 / 1 / 3 / 10 → 759 / 257 / 211 /
    1107) and the SIREN's global RMSE varies by ±150–300 between seeds. The Gaussians also drift least with a
-   longer budget and have the lowest shallow high-wavenumber error.
-5. **Adaptive density control does not beat a fixed N**, with one exception in global RMSE: Overthrust with
-   low-cut data (547 vs 570), where its shallow part is worse (314 vs 290).
+   longer budget and have the lowest shallow high-wavenumber error. The Gauss-FWI-refined dictionary has a narrower
+   learning-rate window: from the constant start one step above the optimum already diverges (Marmousi lr 0.25 /
+   0.5 → 388 / 1110, Overthrust 0.5 / 1 → 280 / 1253), on the other starts it degrades, or diverges two to four steps
+   above the optimum.
+5. **Density control.** The field-preserving refinement of Gauss-FWI beats our split/clone densification in 8 of
+   the 9 scenarios (all but Marmousi linear) and a fixed N in 6 of 9 (not on Marmousi smooth and linear and
+   Overthrust linear). Our split/clone densification beats a fixed N only in global RMSE on Overthrust with low-cut
+   data (547 vs 570), with a worse shallow part (314 vs 290).
 
 ## Relation to Gauss-FWI (arXiv 2611.34441)
 
@@ -235,8 +261,8 @@ amplitudes initialized at zero). The implementations and the evaluations differ 
 |---|---|---|
 | Code | no code release stated | full code, one notebook per method, command-line runner, cached results |
 | Wave solver | Deepwave, 4th-order space | sweep, 8th-order space, compiled CUDA kernels |
-| Initial dictionary | 682 isotropic Gaussians on 5 dyadic levels | N Gaussians on a regular lattice (fixed N), or a smaller lattice grown by density control |
-| Density control | every 200 updates the top 25 % by accumulated gradient energy each get 4 zero-amplitude children (parent kept), up to 4096 | every 25 iterations split along the major axis or clone by mean position gradient, up to `N_max` |
+| Initial dictionary | 682 isotropic Gaussians on 5 dyadic levels | regular lattice (fixed N); smaller lattice (split/clone); the same 5 dyadic levels (Gauss-FWI refinement) |
+| Density control | every 200 updates the top 25 % by accumulated gradient energy each get 4 zero-amplitude children (parent kept), up to 4096 | both: split along the major axis or clone by mean position gradient (`gsad`), and the Gauss-FWI rule (`gsref`), compared with a fixed N |
 | Pruning | none (listed as future work) | Gaussians with \|a\| < 8 m/s are removed |
 | Rendering | dense, O(KN); tiled rendering listed as future work | tiled, 4σ cut-off (~50x faster than dense at N = 4800) |
 | Grid-based baseline | grid without and with multiscale | grid FWI with the same multiscale schedule, optimizer and budget as every other method |
@@ -248,10 +274,12 @@ amplitudes initialized at zero). The implementations and the evaluations differ 
 
 The two studies do not agree on everything. In Gauss-FWI the Gaussians beat every baseline in every test.
 Here, with a multiscale grid baseline and per-method learning rates, conventional FWI remains the most accurate
-from a smooth starting model, and the Gaussians pull ahead as the starting model gets worse. Our split/clone
-density control also does not beat a fixed N, whereas the field-preserving refinement of Gauss-FWI is the largest
-gain in its ablation (Marmousi 254.5 → 143.6 m/s). The grids, acquisitions and frequency bands differ, so the RMSE
-values of the two studies cannot be compared directly.
+from a smooth starting model on Marmousi and Overthrust, also with the Gauss-FWI dictionary and refinement, and
+the Gaussians pull ahead as the starting model gets worse. On the refinement itself the two studies agree: run
+under our protocol it is the better density control, ahead of our split/clone densification in 8 of 9 scenarios
+and of a fixed N in 6 of 9; in its own ablation it is the largest gain (Marmousi 254.5 → 143.6 m/s). It is also
+more sensitive to the learning rate than a fixed N. The grids, acquisitions and frequency bands differ, so the
+RMSE values of the two studies cannot be compared directly.
 
 ## License
 

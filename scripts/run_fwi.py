@@ -13,6 +13,7 @@ import os
 import sys
 
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", os.environ["PYTORCH_ALLOC_CONF"])   # older name, still read by torch 2.9
 import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 

@@ -9,6 +9,8 @@ and ``dv`` is one of six parameterizations (``METHODS``):
     pixel     dv is the finite-difference grid itself            (conventional FWI)
     gs        dv = sum_k a_k exp(-1/2 (x-mu_k)^T Sigma_k^-1 (x-mu_k)), N fixed
     gsad      same, with 3DGS-style densification (split / clone) and pruning
+    gsref     same, with the dictionary and refinement of Gauss-FWI (arXiv 2611.34441): dyadic multilevel
+              initialization, parents kept and refined into 4 zero-amplitude children (field-preserving)
     siren     dv = SIREN(x, z), 3 x 128, omega_0 = 30                 (INR baseline)
     hash      dv = SIREN(multiresolution hash encoding(x, z))         (INR baseline, ifwi-pub code)
     sirenpub  dv = SIREN(x, z), 6 x 128, the ifwi-pub SIREN baseline  (INR baseline, ifwi-pub code)
@@ -50,10 +52,11 @@ from sweep.signal import ricker
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ifwi_sweep  # noqa: E402  (vendored from ifwi-pub: MultiResHashGrid, Siren, VelocityNet, SEED)
 
-METHODS = ("pixel", "gs", "gsad", "siren", "hash", "sirenpub")
+METHODS = ("pixel", "gs", "gsad", "gsref", "siren", "hash", "sirenpub")
 LABEL = dict(pixel="Conventional FWI", gs="Gaussian (fixed N)", gsad="Gaussian (adaptive)",
+             gsref="Gaussian (Gauss-FWI refinement)",
              siren="SIREN 3x128", hash="Hash encoding (ifwi-pub)", sirenpub="SIREN 6x128 (ifwi-pub)")
-COLOR = dict(pixel="C0", gs="C3", gsad="C1", siren="C2", hash="C4", sirenpub="C5")
+COLOR = dict(pixel="C0", gs="C3", gsad="C1", gsref="C8", siren="C2", hash="C4", sirenpub="C5")
 
 # ---------------------------------------------------------------- default schedules and hyper-parameters
 # Multiscale schedule: (Ricker peak frequency in Hz, fraction of the iterations), low to high.
@@ -105,6 +108,13 @@ HP = {
                                    gsad=dict(lr=1, N=250, N_max=1500, g_rel=1.0, swept=False),
                                    hash=dict(lr=3), sirenpub=dict(lr=1), siren=dict(lr=3, swept=False)),
 }
+# Gauss-FWI refinement (gsref): dyadic initialization (5 levels), at most 4096 Gaussians as in the paper;
+# the learning rate is swept like every other method (0.0625-2; Marmousi low-cut: 0.125-1 so far).
+GSREF_LR = {("lens", "smooth"): 1.0, ("marmousi", "smooth"): 0.25, ("overthrust", "smooth"): 0.125,
+            ("marmousi", "linear"): 0.5, ("overthrust", "linear"): 0.25, ("marmousi", "const"): 0.25,
+            ("overthrust", "const"): 0.5, ("marmousi", "lowcut"): 0.125, ("overthrust", "lowcut"): 0.5}
+for _key, _d in HP.items():
+    _d["gsref"] = dict(lr=GSREF_LR.get(_key, 1.0), levels=5, k_max=4096, swept=_key in GSREF_LR)
 # the lens model was only run from the smooth start; reuse its hyper-parameters for the other starts
 for _k in ("linear", "const", "lowcut"):
     HP[("lens", _k)] = {m: dict(v, swept=False) for m, v in HP[("lens", "smooth")].items()}
@@ -479,12 +489,22 @@ class GaussField:
     COL = torch.tensor([0.25, 0.25, 0.02, 0.02, 0.02, 12.0])
     SMIN, SMAX = 0.6, 40.0   # scale limits in grid cells
 
-    def __init__(self, P, N, s0=None, geo_lr=1.0, seed=0):
+    def __init__(self, P, N, s0=None, geo_lr=1.0, seed=0, layout="lattice", levels=5, smin=None, smax=None):
         dev = P.device
         self.P = P
+        self.smin = self.SMIN if smin is None else smin   # scale limits in grid cells (Gauss-FWI: 1.5 / 150)
+        self.smax = self.SMAX if smax is None else smax
         self.col = self.COL.to(dev).clone()
         self.col[:5] *= geo_lr   # step multiplier of the geometric parameters (mu, log s, theta)
         nz, nx, top = P.nz, P.nx, P.top_mask
+        zg = torch.arange(nz, device=dev, dtype=torch.float32)
+        xg = torch.arange(nx, device=dev, dtype=torch.float32)
+        self.Z, self.X = torch.meshgrid(zg, xg, indexing="ij")
+        self.mask = torch.from_numpy(P.mask).to(dev)
+        if layout == "dyadic":
+            self.p = (self._dyadic(levels).to(dev) / self.col).requires_grad_(True)
+            self.refined = torch.zeros(self.N, dtype=torch.bool, device=dev)
+            return
         nzg = max(1, int(round(math.sqrt(N * (nz - top) / nx))))
         nxg = max(1, int(round(N / nzg)))
         zc = torch.linspace(top + 0.5 * (nz - top) / nzg, nz - 0.5 * (nz - top) / nzg, nzg)
@@ -501,15 +521,32 @@ class GaussField:
             phys[:, 1] += (torch.rand(n, generator=g) - 0.5) * nx / nxg
             phys[:, 4] = (torch.rand(n, generator=g) - 0.5) * math.pi
         self.p = (phys.to(dev) / self.col).requires_grad_(True)
-        zg = torch.arange(nz, device=dev, dtype=torch.float32)
-        xg = torch.arange(nx, device=dev, dtype=torch.float32)
-        self.Z, self.X = torch.meshgrid(zg, xg, indexing="ij")
-        self.mask = torch.from_numpy(P.mask).to(dev)
+        self.refined = torch.zeros(self.N, dtype=torch.bool, device=dev)
+
+    def _dyadic(self, levels):
+        """Gauss-FWI initial dictionary: level l holds 2^l rows x round(2^l * aspect) columns of isotropic
+        Gaussians on a uniform lattice over the invertible region (aspect = width / invertible depth; the
+        paper's 2^l x 2^(l+1) is aspect 2, 682 Gaussians for 5 levels). The paper does not state the initial
+        scale; we use 0.6 x the lattice spacing of the level, as for the regular lattice."""
+        nz, nx, top = self.P.nz, self.P.nx, self.P.top_mask
+        aspect = nx / (nz - top)
+        rows = []
+        for l in range(levels):
+            nzg, nxg = 2 ** l, max(1, int(round(2 ** l * aspect)))
+            dz, dx = (nz - top) / nzg, nx / nxg
+            zc = top + dz * (torch.arange(nzg) + 0.5)
+            xc = dx * (torch.arange(nxg) + 0.5)
+            Zc, Xc = torch.meshgrid(zc, xc, indexing="ij")
+            ph = torch.zeros(Zc.numel(), 6)
+            ph[:, 0], ph[:, 1] = Zc.flatten(), Xc.flatten()
+            ph[:, 2:4] = math.log(min(self.smax, max(self.smin, 0.6 * math.sqrt(dz * dx))))
+            rows.append(ph)
+        return torch.cat(rows)
 
     def phys(self, p=None):
         q = (self.p if p is None else p) * self.col
         mu = q[:, :2]
-        ls = q[:, 2:4].clamp(math.log(self.SMIN), math.log(self.SMAX))
+        ls = q[:, 2:4].clamp(math.log(self.smin), math.log(self.smax))
         return mu, ls, q[:, 4], q[:, 5]
 
     def _chunk(self, mu, ls, th, a):
@@ -530,6 +567,26 @@ class GaussField:
     def render_tiled(self, T=16, nsig=4.0):
         """Tiled rendering (as in GaussianImage): each Gaussian is evaluated only on the T x T tiles
         covered by its nsig * sigma_max bounding box. ~50x faster than dense at N = 4800, max difference 0.05 m/s."""
+        nz, nx = self.P.nz, self.P.nx
+        nTz, nTx = -(-nz // T), -(-nx // T)
+        gid, flat, val = self._tile_eval(T, nsig, amplitude=True)
+        out = torch.zeros(nTz * T * nTx * T, device=val.device).index_add(0, flat, val.reshape(-1))
+        return out.reshape(nTz * T, nTx * T)[:nz, :nx]
+
+    @torch.no_grad()
+    def footprint_sum(self, E, T=16, nsig=4.0):
+        """S_k = sum_x g_k(x) E(x) with g_k the unit-amplitude Gaussian (Gauss-FWI's refinement score, Eq. 6)."""
+        nz, nx = self.P.nz, self.P.nx
+        nTz, nTx = -(-nz // T), -(-nx // T)
+        Ep = torch.zeros(nTz * T, nTx * T, device=E.device)
+        Ep[:nz, :nx] = E
+        gid, flat, val = self._tile_eval(T, nsig, amplitude=False)
+        contrib = (val.reshape(gid.numel(), -1) * Ep.reshape(-1)[flat].reshape(gid.numel(), -1)).sum(1)
+        return torch.zeros(self.N, device=E.device).index_add(0, gid, contrib)
+
+    def _tile_eval(self, T, nsig, amplitude=True):
+        """Per (Gaussian, tile) values on T x T tiles: returns the Gaussian index of each tile, the flat
+        indices of its pixels in the padded grid, and the values (P, T, T), times a_k if ``amplitude``."""
         nz, nx = self.P.nz, self.P.nx
         mu, ls, th, a = self.phys()
         nTz, nTx = -(-nz // T), -(-nx // T)
@@ -557,9 +614,10 @@ class GaussField:
         u = c * dx + s * dz
         w = -s * dx + c * dz
         e = (u / l[:, 0, None, None].exp()) ** 2 + (w / l[:, 1, None, None].exp()) ** 2
-        val = (aa[:, None, None] * torch.exp(-0.5 * e)).reshape(-1)
-        out = torch.zeros(nTz * T * nTx * T, device=mu.device).index_add(0, flat, val)
-        return out.reshape(nTz * T, nTx * T)[:nz, :nx]
+        val = torch.exp(-0.5 * e)
+        if amplitude:
+            val = aa[:, None, None] * val
+        return gid, flat, val
 
     def render_dense(self, chunk=256):
         """Dense rendering in chunks under torch checkpoint: memory of one output image."""
@@ -640,7 +698,41 @@ class GaussField:
         newP = torch.cat([Pm[keep_idx]] + new_rows) if new_rows else Pm[keep_idx]
         self.p = (newP / self.col).requires_grad_(True)
         opt.reindex(self.p, keep_idx)
+        self.refined = torch.zeros(self.N, dtype=torch.bool, device=dev)
         return dict(pruned=int((~keep).sum()), split=int(split.sum()), clone=int(clone.sum()), N=self.N)
+
+    @torch.no_grad()
+    def refine_children(self, opt, score, frac=0.25, k_max=4096, s_min=1.5):
+        """Gauss-FWI refinement (arXiv 2611.34441, Sec. 3.1): of the top ``frac`` of all Gaussians by ``score``,
+        those not refined before and whose halved scales stay >= ``s_min`` cells are refined, up to ``k_max``
+        Gaussians in total (refined parents keep their footprint, so they keep competing for the top slots).
+        A refined parent is kept unchanged and gets four children with half its scales, its orientation and
+        zero amplitude, centred at mu +/- s_j/2 along each principal axis, so the velocity model is unchanged."""
+        mu, ls, th, a = self.phys()
+        Pm = self.p.detach() * self.col
+        K = Pm.shape[0]
+        s = ls.exp()
+        top = torch.topk(score, max(1, int(frac * K))).indices
+        top = top[(~self.refined[top]) & ((s[top] / 2).min(1).values >= s_min)]   # keeps the score order
+        idx = top[:max(0, (k_max - K) // 4)]
+        n_ref = int(idx.numel())
+        if n_ref <= 0:
+            return dict(refined=0, N=K)
+        m, sp, t = mu[idx], s[idx], th[idx]
+        e1 = torch.stack([torch.sin(t), torch.cos(t)], 1)      # (z, x) direction of s1 (see _chunk)
+        e2 = torch.stack([torch.cos(t), -torch.sin(t)], 1)     # (z, x) direction of s2
+        kids = []
+        for off in (0.5 * sp[:, :1] * e1, -0.5 * sp[:, :1] * e1, 0.5 * sp[:, 1:] * e2, -0.5 * sp[:, 1:] * e2):
+            Q = torch.zeros(n_ref, 6, device=Pm.device)
+            Q[:, :2] = m + off
+            Q[:, 2:4] = (sp / 2).log()
+            Q[:, 4] = t
+            kids.append(Q)                                      # Q[:, 5] = 0: zero amplitude
+        self.refined[idx] = True
+        self.p = (torch.cat([Pm] + kids) / self.col).requires_grad_(True)
+        opt.reindex(self.p, torch.arange(K, device=Pm.device))
+        self.refined = torch.cat([self.refined, torch.zeros(4 * n_ref, dtype=torch.bool, device=Pm.device)])
+        return dict(refined=n_ref, N=self.N)
 
 
 class Siren(torch.nn.Module):
@@ -721,11 +813,13 @@ class SirenPubField(HashField):
         super().__init__(P, std=370.0, layers=6, hidden=128, omega=30.0, hash_cfg=None, seed=seed)
 
 
-def make_field(P, method, N=400, geo_lr=1.0, seed=0):
+def make_field(P, method, N=400, geo_lr=1.0, seed=0, levels=5):
     if method == "pixel":
         return PixelField(P)
     if method in ("gs", "gsad"):
         return GaussField(P, N, geo_lr=geo_lr, seed=seed)
+    if method == "gsref":
+        return GaussField(P, None, geo_lr=geo_lr, layout="dyadic", levels=levels, smin=1.5, smax=150.0)
     if method == "siren":
         return SirenField(P)
     if method == "hash":
@@ -738,9 +832,14 @@ def make_field(P, method, N=400, geo_lr=1.0, seed=0):
 # ---------------------------------------------------------------- the inversion loop
 def run_fwi(P, data, method, lr, iters=600, N=400, N_max=1200, g_rel=2.0, geo_lr=1.0, seed=0,
             dens_every=25, dens_until=0.75, dens_frac=0.25, prune_from=50, a_min=8.0, s_split=3.0,
+            levels=5, k_max=4096, ref_frac=0.25, ref_every_frac=0.04, s_min_ref=1.5,
             log_every=50, tag=None):
     """Multiscale FWI with one parameterization. Adam, cosine decay of the learning rate to 0.1x, all shots
-    every iteration, loss ||d - d_obs||^2 / ||d_obs||^2. Returns a result dict (see ``save_result``)."""
+    every iteration, loss ||d - d_obs||^2 / ||d_obs||^2. Returns a result dict (see ``save_result``).
+
+    ``gsref`` (Gauss-FWI refinement): ``levels`` dyadic levels, refinement events every ``ref_every_frac`` of
+    the iterations (the paper's every 200 of 5000 updates), scored by the squared velocity gradient
+    accumulated since the previous event, top ``ref_frac`` refined, at most ``k_max`` Gaussians."""
     dev = P.device
     tag = tag or f"{P.name}/{method}"
     torch.manual_seed(seed)
@@ -750,10 +849,13 @@ def run_fwi(P, data, method, lr, iters=600, N=400, N_max=1200, g_rel=2.0, geo_lr
     stage_end[-1] = iters
     tw = data.tw
 
-    field = make_field(P, method, N=N, geo_lr=geo_lr, seed=seed)
+    torch.cuda.empty_cache()   # release blocks cached while generating the data (Marmousi low-cut on a 48 GB GPU)
+    field = make_field(P, method, N=N, geo_lr=geo_lr, seed=seed, levels=levels)
+    ref_every = max(1, int(round(ref_every_frac * iters)))
+    E_acc = None
     if method == "pixel":
         opt = Adam(field.p, lr=lr * 10.0)          # lr = 1 -> about 10 m/s per step
-    elif method in ("gs", "gsad"):
+    elif method in ("gs", "gsad", "gsref"):
         opt = Adam(field.p, lr=lr)
     else:
         base_lr = 1e-4                             # lr = 1 -> 1e-4 (ifwi-pub's NN_LR)
@@ -767,6 +869,8 @@ def run_fwi(P, data, method, lr, iters=600, N=400, N_max=1200, g_rel=2.0, geo_lr
         st = int(np.searchsorted(stage_end, it, side="right"))
         lr_scale = 0.5 * (1 + math.cos(math.pi * it / iters)) * 0.9 + 0.1
         dv = field.render()
+        if method == "gsref":
+            dv.retain_grad()                       # dL/d(dv) = masked velocity gradient, for the refinement score
         vp = (v0_t + mask * dv).clamp(*P.vclamp)
         d = P.solver(data.wavelets[st], P.src, P.rec, models=[vp])
         r = d - data.dobs[st]
@@ -783,7 +887,17 @@ def run_fwi(P, data, method, lr, iters=600, N=400, N_max=1200, g_rel=2.0, geo_lr
                 gpos = field.p.grad[:, :2].mul(field.col[:2]).norm(dim=1)   # position gradient in physical units
                 grad_acc = gpos.detach() if grad_acc is None or grad_acc.shape != gpos.shape else grad_acc + gpos.detach()
                 n_acc += 1
+            if method == "gsref":
+                g2 = dv.grad.detach() ** 2
+                E_acc = g2 if E_acc is None else E_acc + g2
             opt.step(lr_scale)
+            if method == "gsref":
+                field.p = opt.p
+                if it > 0 and it % ref_every == 0:
+                    ev = field.refine_children(opt, field.footprint_sum(E_acc), ref_frac, k_max, s_min_ref)
+                    ev["it"] = it
+                    events.append(ev)
+                    E_acc = None
             if method == "gsad":
                 field.p = opt.p
                 if it > 0 and it % dens_every == 0 and it <= dens_until * iters:
@@ -814,13 +928,14 @@ def run_fwi(P, data, method, lr, iters=600, N=400, N_max=1200, g_rel=2.0, geo_lr
             res_clean.append(((dd - dc).pow(2).sum() / dc.pow(2).sum()).item())
     cfg = dict(model=P.model, init=P.init, lowcut=P.lowcut, stages=P.stages, method=method, lr=lr, iters=iters,
                N=N, N_max=N_max, g_rel=g_rel, geo_lr=geo_lr, seed=seed, dens_every=dens_every,
-               dens_until=dens_until, dens_frac=dens_frac, prune_from=prune_from, a_min=a_min, s_split=s_split)
+               dens_until=dens_until, dens_frac=dens_frac, prune_from=prune_from, a_min=a_min, s_split=s_split,
+               levels=levels, k_max=k_max, ref_frac=ref_frac, ref_every_frac=ref_every_frac, s_min_ref=s_min_ref)
     out = dict(vp=vp.cpu().numpy(), vt=P.vt, v0=P.v0, mask=P.mask, dh=P.dh, wall=wall,
                res_clean=np.array(res_clean), hist=hist, events=events, args=cfg)
     if data.info is not None:
         for k, v in data.info.items():
             out["lowcut_" + k] = v
-    if method in ("gs", "gsad"):
+    if method in ("gs", "gsad", "gsref"):
         out["gauss"] = field.table()
     print(f"[{tag}] done: rmse {hist['rmse'][-1]:.2f}  res_clean {['%.2e' % x for x in res_clean]}  "
           f"wall {wall:.1f}s  nparams {field.nparams()}", flush=True)
@@ -907,7 +1022,7 @@ def result_label(r):
     s = LABEL[a["method"]]
     if a["method"] == "gs":
         s += f", N = {r['hist']['N'][-1]}"
-    if a["method"] == "gsad":
+    if a["method"] in ("gsad", "gsref"):
         s += f", N {r['hist']['N'][0]} -> {r['hist']['N'][-1]}"
     return s
 

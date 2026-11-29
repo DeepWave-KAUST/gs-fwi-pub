@@ -1,0 +1,15 @@
+# Environment the shipped notebook outputs were produced on (RTX 6000 Ada, 48 GB).
+# Same stack as ifwi-pub: sweep-solver ships prebuilt CUDA cores, so impl='c'
+# works right after the install (no nvcc, no build step). The default PyPI wheel
+# of torch 2.9.1 is the CUDA 12.8 build (driver >= 570).
+sweep-solver==0.3.6    # differentiable wave solver, imported as `sweep`
+torch==2.9.1
+numpy==2.3.5
+scipy==1.17.1          # Gaussian smoothing, Butterworth filters, binary dilation
+matplotlib==3.10.8
+
+# Executing the notebooks headless (how the shipped outputs were produced).
+nbconvert==7.17.1
+nbformat==5.10.4
+ipykernel==7.1.0
+jupyterlab

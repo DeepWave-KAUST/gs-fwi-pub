@@ -1,0 +1,4 @@
+# conventional_fwi, executed 2026-11-29T20:00Z, NVIDIA RTX 6000 Ada Generation
+# sweep-solver 0.3.6 torch 2.9.1+cu128
+[NbConvertApp] Converting notebook conventional_fwi.ipynb to notebook
+[NbConvertApp] Writing 3650123 bytes to conventional_fwi.ipynb

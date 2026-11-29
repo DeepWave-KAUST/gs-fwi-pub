@@ -1,0 +1,4 @@
+# compare, executed 2026-11-29T19:59Z, NVIDIA RTX 6000 Ada Generation
+# sweep-solver 0.3.6 torch 2.9.1+cu128
+[NbConvertApp] Converting notebook compare.ipynb to notebook
+[NbConvertApp] Writing 9960650 bytes to compare.ipynb

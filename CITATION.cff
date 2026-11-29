@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "gs-fwi-pub: full-waveform inversion with anisotropic Gaussian primitives"
+type: software
+authors:
+  - family-names: Wang
+    given-names: Shaowen
+    affiliation: King Abdullah University of Science and Technology (KAUST)
+license: MIT
+repository-code: "https://github.com/DeepWave-KAUST/gs-fwi-pub"
+date-released: "2026-11-30"
+version: "0.1.0"
+keywords:
+  - full-waveform inversion
+  - Gaussian splatting
+  - implicit neural representation
+  - seismic imaging
+references:
+  - type: software
+    title: "SWEEP: A Unified Solver Framework for Differentiable Wave Physics"
+    authors:
+      - family-names: Wang
+        given-names: Shaowen
+      - family-names: Alkhalifah
+        given-names: Tariq
+    identifiers:
+      - type: other
+        value: "arXiv:2604.14189"
+    repository-code: "https://github.com/DeepWave-KAUST/sweep"

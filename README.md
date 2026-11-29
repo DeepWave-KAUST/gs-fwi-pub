@@ -190,13 +190,16 @@ for Marmousi and Overthrust), with the shallow-middle RMSE (z < 0.6 x depth) in 
 | Marmousi, constant | 919 (833) | 610 (214) | 414 (**142**) | 415 (155) | **388** (143) | 665 (205) | 576 (280) |
 | Overthrust, constant | 1051 (938) | 1054 (911) | 290 (208) | 306 (247) ³ | 280 (220) | 492 (390) | **211** (**143**) |
 | Overthrust, constant, low-cut 2 Hz | 1051 (938) | 1015 (901) | 570 (**290**) | 547 (314) ³ | **494** (364) | 932 (450) ¹ | 817 (690) |
-| Marmousi, constant, low-cut 2 Hz | 919 (833) | 776 (531) | 852 (346) | 875 (536) | **691** (**333**) | 1013 (395) ¹ ² | 725 (446) |
+| Marmousi, constant, low-cut 2 Hz | 919 (833) | 776 (531) | 852 (346) ⁴ | 875 (536) | **691** (**333**) ⁴ | 1013 (395) ¹ ² | 725 (446) |
 
 ¹ ifwi-pub's 6 x 128 SIREN. ² lr = 1, the setting of the multi-seed study; the global-RMSE pick (lr 0.3,
 849) barely moves the model (data misfit > 1). ³ Computed by the notebook with the smooth-start
 hyper-parameters; these two runs were not part of the learning-rate sweep. The Gauss-FWI-refinement column uses the
-learning rate of a sweep over 0.0625–2 (`gsfwi.GSREF_LR`); the optimum is inside the range in 8 of the 9 scenarios,
-and on Marmousi with low-cut data it is the smallest value tested, 0.125.
+learning rate of a sweep over 0.0625–2 (`gsfwi.GSREF_LR`); the optimum is inside the range in 8 of the 9 scenarios.
+⁴ Marmousi with low-cut data: the global RMSE keeps falling as the learning rate shrinks because the model moves
+less, while the shallow part gets worse. For the Gauss-FWI refinement, lr 0.125 / 0.0625 give 691 / 659 m/s,
+shallow 333 / 406, final data misfit 0.11–0.14 / 0.20–0.27; for the fixed-N Gaussians, lr 1 / 0.25 give
+852 / 831, shallow 346 / 463. The table uses the first of each pair, as for the 6 x 128 SIREN (²).
 
 Per-method learning rates and Gaussian counts are in `gsfwi.HP`. The lens-model timing on the RTX 6000 Ada:
 sweep forward + adjoint of 16 shots 213 ms per iteration; rendering + backward 0.2 ms (grid), 5 / 21 / 42 ms

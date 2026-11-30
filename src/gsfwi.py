@@ -110,7 +110,7 @@ HP = {
 }
 # Gauss-FWI refinement (gsref): dyadic initialization (5 levels), at most 4096 Gaussians as in the paper;
 # the learning rate is swept like every other method (0.0625-2). Marmousi low-cut uses 0.125, not the global-RMSE
-# minimum 0.0625, which moves the model less and has the worse shallow part (README, footnote 4).
+# minimum 0.0625, which moves the model less and has the worse shallow part (docs/details.md, "Learning-rate choices").
 GSREF_LR = {("lens", "smooth"): 1.0, ("marmousi", "smooth"): 0.25, ("overthrust", "smooth"): 0.125,
             ("marmousi", "linear"): 0.5, ("overthrust", "linear"): 0.25, ("marmousi", "const"): 0.25,
             ("overthrust", "const"): 0.5, ("marmousi", "lowcut"): 0.125, ("overthrust", "lowcut"): 0.5}

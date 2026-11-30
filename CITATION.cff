@@ -2,6 +2,10 @@ cff-version: 1.2.0
 message: "If you use this code, please cite it as below."
 title: "gs-fwi-pub: full-waveform inversion with anisotropic Gaussian primitives"
 type: software
+abstract: >-
+  Full-waveform inversion with anisotropic Gaussian primitives, compared under one protocol
+  with conventional grid FWI, SIREN and hash-encoded implicit FWI on a lens model, Marmousi
+  and Overthrust, from smooth, linear-gradient and constant starting models and with low-cut data.
 authors:
   - family-names: Wang
     given-names: Shaowen

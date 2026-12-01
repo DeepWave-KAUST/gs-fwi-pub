@@ -1,5 +1,7 @@
 # gs-fwi-pub
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24708297.svg)](https://doi.org/10.5281/zenodo.24708297)
+
 Full-waveform inversion with **anisotropic Gaussian primitives**, compared under one protocol with
 **conventional grid FWI**, **SIREN** and **hash-encoded** implicit FWI on a lens model, Marmousi and Overthrust.
 Modelling runs on the [sweep](https://github.com/DeepWave-KAUST/sweep) wave solver; the hash encoding and the
@@ -167,7 +169,8 @@ MIT as well.
 
 ## Citation
 
-Please cite this repository ([`CITATION.cff`](CITATION.cff)) and the wave solver:
+Please cite this repository, archived on Zenodo as DOI [10.5281/zenodo.24708297](https://doi.org/10.5281/zenodo.24708297)
+(all versions; [`CITATION.cff`](CITATION.cff)), and the wave solver:
 S. Wang and T. Alkhalifah, *SWEEP: A Unified Solver Framework for Differentiable Wave Physics*,
 arXiv [2604.14189](https://arxiv.org/abs/2604.14189).
 If you use the hash-encoding or SIREN baselines, please also cite S. Wang, M. Ravasi and T. Alkhalifah,

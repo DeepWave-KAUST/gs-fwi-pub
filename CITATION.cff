@@ -11,6 +11,7 @@ authors:
     given-names: Shaowen
     affiliation: King Abdullah University of Science and Technology (KAUST)
 license: MIT
+doi: 10.5281/zenodo.24708297
 repository-code: "https://github.com/DeepWave-KAUST/gs-fwi-pub"
 date-released: "2026-12-01"
 version: "1.0.1"

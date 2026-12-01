@@ -12,8 +12,8 @@ authors:
     affiliation: King Abdullah University of Science and Technology (KAUST)
 license: MIT
 repository-code: "https://github.com/DeepWave-KAUST/gs-fwi-pub"
-date-released: "2026-11-30"
-version: "1.0.0"
+date-released: "2026-12-01"
+version: "1.0.1"
 keywords:
   - full-waveform inversion
   - Gaussian splatting

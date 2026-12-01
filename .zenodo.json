@@ -1,0 +1,32 @@
+{
+  "upload_type": "software",
+  "title": "gs-fwi-pub: full-waveform inversion with anisotropic Gaussian primitives",
+  "version": "1.0.1",
+  "creators": [
+    {
+      "name": "Wang, Shaowen",
+      "affiliation": "King Abdullah University of Science and Technology (KAUST)"
+    }
+  ],
+  "description": "<p>Full-waveform inversion with anisotropic Gaussian primitives, compared under one protocol with conventional grid FWI, SIREN and hash-encoded implicit FWI on a lens model, Marmousi and Overthrust, from smooth, linear-gradient and constant starting models and with low-cut data.</p><p>Code, notebooks with outputs and a quick start: <a href=\"https://github.com/DeepWave-KAUST/gs-fwi-pub\">https://github.com/DeepWave-KAUST/gs-fwi-pub</a></p>",
+  "license": "MIT",
+  "keywords": [
+    "full-waveform inversion",
+    "Gaussian splatting",
+    "implicit neural representation",
+    "seismic imaging"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/DeepWave-KAUST/gs-fwi-pub",
+      "relation": "isSupplementTo",
+      "resource_type": "software",
+      "scheme": "url"
+    },
+    {
+      "identifier": "arXiv:2604.14189",
+      "relation": "references",
+      "scheme": "arxiv"
+    }
+  ]
+}
